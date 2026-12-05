@@ -48,11 +48,9 @@ export function createContributorAccess(relay, env, origin, { sendCommunityVerif
   const turnstileReady = () => Boolean(siteKey() && env.CONTRIBUTOR_TURNSTILE_SECRET_KEY);
   const captchaId = () => env.GEETEST_CAPTCHA_ID?.trim() || "";
   const captchaReady = () => Boolean(captchaId() && env.GEETEST_CAPTCHA_KEY?.trim());
-  // OsmiumServerAir：注册放行 —— 不再要求人机验证配置 / 邮件通道
-  const canRegister = policy => AIR_OPEN_ACCESS
-    ? Boolean(policy.registration)
-    : Boolean(policy.registration &&
-    captchaReady() && (!policy.verifyEmail || canSend(policy)));
+  // OsmiumServerAir：客户端建号完全禁用 —— 注册只能在服务端后台（admin 门户 / provision-local CLI）进行。
+  // canRegister 恒 false：/api/register 与发码端点一律拒绝，客户端无法建号。
+  const canRegister = policy => false;
   const rate = new Map();
   const creatingNodes = new Set();
   function allow(key, limit, duration) {
