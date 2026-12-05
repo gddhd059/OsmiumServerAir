@@ -3,7 +3,9 @@
 > **OsmiumServerAir — 无验证私有自部署版（去掉了所有认证/验证门，仅适用于可信私有网络）。**
 >
 > ⚠️ **适用范围**：家庭 / 内网 / 私有云等**可信私有网络**的自部署。**切勿在公网裸奔**——
-> 本版本有意移除了全部认证与验证门，任何能访问到端口的人都可以登录、建号、管理设备与中继节点。
+> 本版本有意移除了全部认证与验证门，任何能访问到端口的人都可以登录、管理设备与中继节点。
+> **建号（注册）仅限服务端后台**：客户端 `/api/register` 与发码端点一律拒绝（503），
+> 账号只能由管理员在后台（admin 门户 / `provision-local` CLI）创建。
 > 需要公网部署请使用上游原版 [OsmiumServer](https://github.com/OsmiumRemote/Osmium)。
 
 ## 与上游 OsmiumServer 的差异
@@ -21,9 +23,10 @@
 | 4 | Node 授权（`/api/nodes` 创建节点的邮箱 OTP） | 无需验证码直接创建；`send-code` 直接返回成功（不发邮件） | `src/security/contributor-access.mjs` |
 | 5 | Captcha（Geetest / `OSMIUM_CAPTCHA_ENABLED`） | 默认关闭（`src/service-policy.mjs` 默认值改为 `false`） | `src/service-policy.mjs` |
 | 6 | Admin 管理台（启动口令 / 配置密钥） | 免口令直接进入（保留管理台全部功能） | `src/security/admin-portal.mjs` |
+| 7 | **建号（注册）** | **客户端建号完全禁用**（`/api/register` + 发码端点恒拒 503）；账号只能由服务端后台创建（admin 门户 / `provision-local` CLI 的 `provisionAppAccount`） | `src/security/contributor-access.mjs`（`canRegister`）、`src/provision-local.mjs` |
 
 其他配套放宽：Contributor 门户允许 `http://` 源（内网反代场景）；中继控制面发现允许私有网络地址
-（`OsmiumRelay/src/node.mjs` 同步放宽）。注册默认开放、邮箱验证默认关闭（均可用环境变量改回）。
+（`OsmiumRelay/src/node.mjs` 同步放宽）。**建号仅限服务端后台**（客户端注册已禁用，见下表 #7）；邮箱验证默认关闭。
 
 ## 运行
 
