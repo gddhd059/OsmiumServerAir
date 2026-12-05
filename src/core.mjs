@@ -4329,6 +4329,17 @@ var OsmiumSignalingHub = class extends DurableObject {
             return;
           }
           let authUser = await this._resolveWsAuthenticatedUser(tracker, msg.ltoken, meta.userId, deviceId);
+          // OsmiumServerAir：主机（无 ltoken，仅设备码注册）从 device_registry.owner_user_id 绑定账户，
+          // 使设备列表把它标为在线并用主机名（否则 userId 为空 → 离线 + 占位名）。
+          if (!authUser && deviceId) {
+            try {
+              const own = tracker.ctx.storage.sql.exec("SELECT owner_user_id FROM device_registry WHERE device_id = ?").get(deviceId);
+              if (own && own.owner_user_id) {
+                const u = tracker.ctx.storage.sql.exec("SELECT id FROM users WHERE id = ?").get(own.owner_user_id);
+                if (u) authUser = { id: u.id, username: "", locked: 0, tokenScope: "host" };
+              }
+            } catch {}
+          }
           if ((isWebClientOrigin(meta.wsClientOrigin) || meta.tokenScope === "web") && authUser && authUser.tokenScope !== "web") {
             this._sendError(ws, ERR.FORBIDDEN, msg.sessionId);
             return;
