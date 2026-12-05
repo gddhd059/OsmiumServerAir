@@ -14,7 +14,7 @@ SQLite 存储、WebSocket 信令）。中心开关在 [`src/security/air-mode.mj
 
 | # | 认证 / 验证门 | 放行方式 | 位置 |
 |---|--------------|---------|------|
-| 1 | 登录 `/api/auth/login`（email/password/device 校验、TOTP 2FA） | 任意邮箱密码直接登录，首次登录自动开户，跳过密码与 2FA，正常签发 stoken/ltoken 会话 | `src/security/core-security.mjs` |
+| 1 | 登录 `/api/auth/login`（email/password/device 校验、TOTP 2FA） | 跳过密码 / TOTP 校验，但**只允许服务端后台创建的账号登录**（账号不存在一律 403 拒绝，绝不自动开户）；OAuth 登录同理不自动开户 | `src/security/core-security.mjs` |
 | 2 | Contributor 门户（OTP 验证码、Geetest/Turnstile 人机验证、Origin 校验） | 全部放行；未登录也视为已登录（自动开户兜底），任意邮箱密码可登录 | `src/security/contributor-access.mjs` |
 | 3 | Relay 发现 / 注册（`X-Osmium-Origin-Proof`、`controlOriginKey` 证明、端点可达性验证） | 证明校验放行（响应仍按节点凭证加密）；可达性探测、公网 IP、测速探针配置要求放行 | `src/security/relay-security.mjs`、`src/server.mjs` |
 | 4 | Node 授权（`/api/nodes` 创建节点的邮箱 OTP） | 无需验证码直接创建；`send-code` 直接返回成功（不发邮件） | `src/security/contributor-access.mjs` |
@@ -33,12 +33,14 @@ APP_SECRET=<至少 32 字符的随机串> REDIS_ENABLED=false node src/server.mj
 - 数据存 SQLite；无 Redis 时加 `REDIS_ENABLED=false`，有 Redis 时用 `REDIS_URL` 配置。
 - 服务入口是 `src/server.mjs`（`npm start`）。
 
-## 建号（账号创建）
+## 建号（账号创建）与登录
 
-客户端**无法**注册建号。账号只能在服务端后台创建：
+**只有服务端后台能建号，只有后台建的号能登录**：
 
-- **Admin 管理台**（`https://<host>:49384`）建号；或
-- **CLI**：`node src/provision-local.mjs`
+- **建号**：客户端**无法**注册（`/api/register` + 发码端点恒拒 503）。账号只能由服务端后台创建：
+  - **Admin 管理台**（`https://<host>:49384`）建号；或
+  - **CLI**：`node src/provision-local.mjs`
+- **登录**：**只认后台建的号** —— 账号不存在一律 403 拒绝，密码登录与 OAuth 登录都**绝不自动开户**。
 
 ## 安全提示
 
