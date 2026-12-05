@@ -4468,26 +4468,15 @@ ${isAndroidHint ? `<script nonce="${nonce}">
       );
       let user = await selectUser();
       if (!user) {
-        // 首次登录自动开户：密码随机生成且永不使用（登录本身不再校验密码）
-        try {
-          await provisionAppAccount(this.env, {
-            email: payload.email,
-            password: `${toBase64Url(randomBytes(24))}Aa1!`,
-            username: generateDefaultUsername()
-          });
-        } catch {
-          // 并发创建或邮箱已占用：忽略，下面重新读取
-        }
-        user = await selectUser();
-        if (!user) {
-          return {
-            status: 500,
-            body: {
-              ok: false,
-              code: ERR.INTERNAL_ERROR
-            }
-          };
-        }
+        // OsmiumServerAir：只允许服务端后台（面板 / provision-local CLI）创建的账号登录。
+        // 账号不存在即拒绝，绝不自动开户 —— 防止任意邮箱自行注册。
+        return {
+          status: 403,
+          body: {
+            ok: false,
+            code: ERR.LOGIN_FAILED ?? 403
+          }
+        };
       }
       const sessRes = await this._issueSessionForDevice(tracker, cfg, keys, user, {
         deviceId: payload.deviceId,
@@ -5740,7 +5729,8 @@ ${isAndroidHint ? `<script nonce="${nonce}">
               }
             }
             if (!userRow) {
-              if (!this.policy.registration) throw new AppError(403, ERR.FORBIDDEN);
+              // OsmiumServerAir：只允许服务端后台创建的账号登录 —— OAuth 不自动开户。
+              throw new AppError(403, ERR.FORBIDDEN);
               if (this.env.REGISTRATION_QUOTA?.exhausted) throw new AppError(429, ERR.REGISTRATION_DAILY_LIMIT);
               const newUserId = crypto.randomUUID();
               const hasEmailBool = cbProvider === "google" && oauthProfile.hasEmail && Boolean(oauthProfile.email);
