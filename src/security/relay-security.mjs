@@ -282,9 +282,10 @@ export function createRelaySecurity(dependencies) {
     },
 
     async handleUpgrade(req, socket, head, sourceIp) {
+      console.log("[relay-sec] handleUpgrade sourceIp:", sourceIp, "remoteAddress:", req.socket.remoteAddress);
       if (req.url !== relaySocketPath) return false;
       socket.on("error", () => {});
-      const reject = (status = "403 Forbidden") => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      const reject = (status = "403 Forbidden") => { console.warn("[relay-sec] reject:", status, "id:", req.headers["x-osmium-node-id"], "pwd:", !!req.headers.authorization, "bw:", req.headers["x-osmium-bandwidth-limit"], "srcIp:", sourceIp); return socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); };
       const now = this.clock();
       if (!allowUpgradeAttempt(ipv4(sourceIp), now)) {
         reject("429 Too Many Requests");
@@ -303,6 +304,7 @@ export function createRelaySecurity(dependencies) {
       // OsmiumServerAir：放行 —— 不再强制测速探针配置与公网 IP（私有网络可直接注册）
       const probesReady = AIR_OPEN_ACCESS || this.probes.length > 0;
       const ipPublic = AIR_OPEN_ACCESS || isPublicIPv4(ip);
+      console.warn("[relay-sec] validate:", JSON.stringify({probesReady,quotaSupported,hasNode:!!node,bw:bandwidthVersion,ipPublic,ip,nip:node?.ip,nipHdr:req.headers["x-osmium-node-ip"],name:Buffer.from(node?.name??"").toString("base64url"),nameHdr:req.headers["x-osmium-node-name"],mp:node?.management_port,mpHdr:req.headers["x-osmium-management-port"],up:node?.user_port,upHdr:req.headers["x-osmium-user-port"]}));
       if (!probesReady || !quotaSupported || !node || !["1", "2"].includes(bandwidthVersion) || !ipPublic ||
           (node.hostname
             ? bandwidthVersion !== "2" || req.headers["x-osmium-node-host"] !== node.hostname || (!node.ddns && ip !== node.ip)
@@ -315,6 +317,7 @@ export function createRelaySecurity(dependencies) {
       }
       const presented = digest(password);
       const authentic = row => row && (equals(presented, row.credential) || equals(presented, row.pending));
+      console.warn("[relay-sec] authentic:", authentic(node), "presented:", presented, "cred:", node.credential);
       if (!authentic(node)) {
         reject();
         return true;

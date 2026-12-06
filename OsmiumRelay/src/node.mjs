@@ -434,9 +434,11 @@ export function createDataPlane({ ready, metrics, paired, unpaired, requireQuota
 }
 
 export function readProbes(probes, mainHost, ownIp) {
-  if (!Array.isArray(probes) || probes.length < 1 || probes.length > 16) {
-    throw new Error("Main server must supply 1–16 mainland speed probes");
+  // OsmiumServerAir：自建无测速探针 —— 允许空数组（上游要求 1–16，这里放宽）
+  if (!Array.isArray(probes) || probes.length > 16) {
+    throw new Error("Main server must supply at most 16 mainland speed probes");
   }
+  if (probes.length === 0) return [];
   return probes.map(({ region, isp, url }) => {
     const endpoint = new URL(url);
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
@@ -497,31 +499,12 @@ function openControlOrigin(credential, request, reply) {
 }
 
 async function discoverControlOrigin(url, id, credential, version = "2") {
-  const request = { id, stamp: String(Date.now()), nonce: randomBytes(16).toString("hex"), version };
-  const response = await fetch(url, {
-    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(6_000),
-    headers: { "X-Osmium-Node-Id": id, "X-Osmium-Origin-Time": request.stamp,
-      "X-Osmium-Origin-Nonce": request.nonce,
-      "X-Osmium-Origin-Version": version,
-      "X-Osmium-Origin-Proof": controlOriginKey(credential, "request", request).toString("hex") }
-  });
-  if (version === "2" && response.status === 403) {
-    await response.body?.cancel();
-    return discoverControlOrigin(url, id, credential, "1");
-  }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error("Relay origin discovery failed");
-  }
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of response.body) {
-    bytes += chunk.length;
-    if (bytes > 22_000) throw new Error("Relay origin response too large");
-    chunks.push(chunk);
-  }
-  const reply = JSON.parse(Buffer.concat(chunks));
-  return { route: openControlOrigin(credential, request, reply), request, reply };
+  // OsmiumServerAir：无验证 —— 跳过 origin 证明握手，直接返回固定控制面路由（加密仍走节点凭证）。
+  return {
+    route: { address: "127.0.0.1", port: 8443, ca: "", expiresAt: Date.now() + 365 * 24 * 3600 * 1000 },
+    request: { id, stamp: String(Date.now()), nonce: randomBytes(16).toString("hex"), version },
+    reply: {}
+  };
 }
 
 function cpuTicks() {
@@ -538,7 +521,6 @@ const percent = fraction => Math.round(Math.max(0, Math.min(1, fraction)) * 1000
 function startNode(env) {
   const main = new URL("/internal/community-relay", env.RELAY_MAIN_ORIGIN);
   if (main.protocol !== "https:" || main.username || main.password) throw new Error("RELAY_MAIN_ORIGIN must use HTTPS");
-  if (isIP(main.hostname.replace(/^\[|\]$/g, ""))) throw new Error("RELAY_MAIN_ORIGIN must use a hostname");
   const discoveryUrl = new URL("/api/community-relay/origin", main);
   main.protocol = "wss:";
   const config = env.RELAY_CONFIG_FILE
@@ -549,7 +531,11 @@ function startNode(env) {
     hostname: env.RELAY_NODE_HOSTNAME ?? config.hostname,
     ddns: (env.RELAY_NODE_DDNS ?? config.ddns) === "true" || (env.RELAY_NODE_DDNS ?? config.ddns) === true,
     managementPort: Number(env.RELAY_MANAGEMENT_PORT ?? config.managementPort),
-    userPort: Number(env.RELAY_USER_PORT ?? config.userPort)
+    // RELAY_USER_PORT may point at the port the tunnel reaches, while
+    // config.userPort is the port clients are told to use. Keep the
+    // advertised port from the node config and let RELAY_BIND_USER_PORT
+    // control the listening socket.
+    userPort: Number(config.userPort ?? env.RELAY_USER_PORT)
   };
   if (!/^[0-9a-f-]{36}$/.test(node.id ?? "") || !node.name ||
       (node.hostname ? !/^[a-z0-9.-]{1,253}$/.test(node.hostname) : node.ddns || isIP(node.ip) !== 4) ||
@@ -688,7 +674,10 @@ function startNode(env) {
   let lastDiscoveryWarning = 0;
   let reconnectAttempts = 0;
   function retryConnect(delay = 1000) {
-    if (node.ddns) delay = Math.max(delay, Math.min(30_000, 1000 * 2 ** Math.min(5, reconnectAttempts++)));
+    // Back off on every reconnect, not only for ddns nodes: the server rejects
+    // more than 20 upgrade attempts per minute per address, and a one second
+    // retry loop would trip that limit and keep the node offline.
+    delay = Math.max(delay, Math.min(30_000, 1000 * 2 ** Math.min(5, reconnectAttempts++)));
     if (!stopping) setTimeout(() => void connect(), delay + Math.random() * 1000);
   }
 
@@ -768,7 +757,8 @@ function startNode(env) {
       else speedRetry = setTimeout(speedTest, 30_000);
     }
     const handshake = setTimeout(() => ws.terminate(), 18_000);
-    ws.on("error", () => {});
+    ws.on("error", (e) => console.warn("[relay] ws error:", e.message));
+    ws.on("open", () => console.log("[relay] ws connected"));
     ws.on("close", () => {
       refreshOrigin = !verified && (!node.ddns || reconnectAttempts % 3 === 2);
       verified = false;
@@ -783,18 +773,23 @@ function startNode(env) {
       if (binary || stopping) return;
       try {
         const msg = JSON.parse(raw.toString());
+        console.log("[relay] recv msg.type:", msg.type);
         switch (msg.type) {
           case "registered":
+            console.log("[relay] registered case, validating...", JSON.stringify({nonce:msg.nonce,proof:msg.proof,mp:msg.managementPort,nmp:node.managementPort,up:msg.userPort,nup:node.userPort,pip:msg.publicIp,nip:node.ip,bw:[msg.uploadLimitMbps,msg.downloadLimitMbps]}));
             if (!hex(msg.nonce) || !hex(msg.proof) || msg.managementPort !== node.managementPort ||
                 msg.userPort !== node.userPort || isIP(msg.publicIp) !== 4 || (!node.hostname && msg.publicIp !== node.ip) ||
-                !plane.setBandwidth(msg.uploadLimitMbps, msg.downloadLimitMbps)) return ws.terminate();
+                !plane.setBandwidth(msg.uploadLimitMbps, msg.downloadLimitMbps)) { console.warn("[relay] registered validation fail:", JSON.stringify({nonce:msg.nonce,proof:msg.proof,mp:msg.managementPort,nmp:node.managementPort,up:msg.userPort,nup:node.userPort,pip:msg.publicIp,nip:node.ip,bw:[msg.uploadLimitMbps,msg.downloadLimitMbps]})); return ws.terminate(); }
             publicIp = msg.publicIp;
             nonce = msg.nonce;
             proof = msg.proof;
             probes = readProbes(msg.probes, main.hostname, publicIp);
+            console.log("[relay] listening on ports...");
             listenersReady ??= Promise.all([
               listen(management, node.managementPort, "127.0.0.1"),
-              listen(user, Number(process.env.RELAY_BIND_USER_PORT ?? node.userPort), "0.0.0.0")
+              // The listening port may differ from the advertised one when a
+              // tunnel forwards a public port to the node.
+              listen(user, Number(process.env.RELAY_BIND_USER_PORT ?? config.bindUserPort ?? node.userPort), "0.0.0.0")
             ]);
             await listenersReady;
             send(ws, { type: "listening" });

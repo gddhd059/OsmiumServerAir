@@ -87,6 +87,9 @@ export function openCommunitySchema(db) {
   if (!nodeColumns.has("origin_key")) {
     db.exec("ALTER TABLE community_nodes ADD COLUMN origin_key TEXT");
   }
+  if (!nodeColumns.has("public_host")) {
+    db.exec("ALTER TABLE community_nodes ADD COLUMN public_host TEXT");
+  }
   if (!nodeColumns.has("pending_origin_key")) {
     db.exec("ALTER TABLE community_nodes ADD COLUMN pending_origin_key TEXT");
   }
@@ -544,7 +547,10 @@ export class CommunityRelay {
           }
           continue;
         }
-        const path = `wss://${state.node.hostname ?? state.node.ip}:${state.node.user_port}/${route.channel === "audio" ? "relay-audio" : "relay"}`;
+        // The relay may sit behind a tunnel, so the address handed to clients
+        // is the advertised public host when one is configured.
+        const advertisedHost = state.node.public_host || state.node.hostname || state.node.ip;
+        const path = `wss://${advertisedHost}:${state.node.user_port}/${route.channel === "audio" ? "relay-audio" : "relay"}`;
         Object.assign(route, { routeId, path, expires, tokens, proofs, node: state, grant,
           authorized: new Set(), authReplies: new Map(), ready: new Set(), status: "offered" });
         state.sessions.add(route.id);
@@ -619,7 +625,7 @@ export class CommunityRelay {
       return { available, health, activeUsers: available ? activeUsers : 0, inBps: available ? inBps : 0,
         outBps: available ? outBps : 0, dailyUsers, monthlyUsers, pingMs: available ? pingMs : null, tier };
     };
-    const rows = this.db.prepare(`SELECT id,owner,name,ip,hostname,ddns,paused,management_port,user_port,
+    const rows = this.db.prepare(`SELECT id,owner,name,ip,hostname,public_host,ddns,paused,management_port,user_port,
       upload_limit_mbps,download_limit_mbps,created_at,first_online_at FROM community_nodes`).all();
     const data = rows.map(row => {
       const state = this.nodes.get(row.id);
@@ -650,7 +656,8 @@ export class CommunityRelay {
         .all(day, owner).map(row => [row.node, row]));
       nodes = data.filter(entry => entry.row.owner === owner).map(({ row, state, geo, ...metrics }) => ({
         id: row.id, name: row.name, ip: row.ip, managementPort: row.management_port, userPort: row.user_port,
-        hostname: row.hostname, ddns: Boolean(row.ddns), paused: Boolean(row.paused),
+        hostname: row.hostname, public_host: row.public_host ?? null,
+      ddns: Boolean(row.ddns), paused: Boolean(row.paused),
         uploadLimitMbps: row.upload_limit_mbps, downloadLimitMbps: row.download_limit_mbps,
         cpuPercent: state && this.connected(state, now) ? state.metrics.cpuPercent ?? null : null,
         memoryPercent: state && this.connected(state, now) ? state.metrics.memoryPercent ?? null : null,

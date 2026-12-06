@@ -245,7 +245,7 @@ async function bootstrap() {
         try {
             if (req.url === "/api/community-relay/origin") {
                 // OsmiumServerAir：中继流量放行 —— 不再要求 TLS / 可信代理链路
-                const relayIp = (AIR_OPEN_ACCESS || proxyTrust.secureRelayTraffic(req)) ? extractVerifiedIp(req) : "";
+                const relayIp = (AIR_OPEN_ACCESS || proxyTrust.secureRelayTraffic(req)) ? (extractVerifiedIp(req) || req.socket.remoteAddress || "") : "";
                 return communityRelay.serveControlOrigin(req, res, relayIp);
             }
             const body = await readNodeRequestBody(req);
@@ -283,7 +283,7 @@ async function bootstrap() {
         socket.on("error", () => {});
         try {
             // OsmiumServerAir：中继流量放行 —— 不再要求 TLS / 可信代理链路
-            const relayIp = (AIR_OPEN_ACCESS || proxyTrust.secureRelayTraffic(req)) ? extractVerifiedIp(req) : "";
+            const relayIp = (AIR_OPEN_ACCESS || proxyTrust.secureRelayTraffic(req)) ? (extractVerifiedIp(req) || req.socket.remoteAddress || "") : "";
             if (await communityRelay.handleUpgrade(req, socket, head, relayIp)) return;
             const webReq = buildWebRequest(req, null);
             const webResp = await workerDefault.fetch(webReq, env, execCtx);
