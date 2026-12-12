@@ -567,7 +567,7 @@ function startNode(env) {
   let control, verified = false, lastAck = 0, nonce, proof, listenersReady, stopping = false, publicIp;
   const plane = createDataPlane({
     requireQuota: true,
-    ready: () => verified && Date.now() - lastAck < 10_000,
+    ready: () => verified && Date.now() - lastAck < 30_000,
     metrics,
     paired(room) {
       const current = date();
@@ -738,7 +738,10 @@ function startNode(env) {
         lastPrune = current;
       }
       heartbeatSentAt.set(++sequence, performance.now());
-      heartbeatSentAt.delete(sequence - 12);
+      // Keep a generous history: an ack that arrives late must still match its
+      // sequence, otherwise lastAck stops advancing and ready() turns false,
+      // which makes every route prepare fail.
+      heartbeatSentAt.delete(sequence - 256);
       const cpu = cpuTicks(), elapsedTicks = cpu.total - lastCpu.total;
       const cpuPercent = elapsedTicks > 0 && cpu.idle >= lastCpu.idle ? percent(1 - (cpu.idle - lastCpu.idle) / elapsedTicks) : null;
       lastCpu = cpu;
@@ -819,7 +822,16 @@ function startNode(env) {
             send(ws, { type: "bandwidth_applied", ...plane.bandwidthLimits() });
             break;
           case "prepare": {
-            const proofs = plane.prepare(msg, heartbeatSentAt.get(msg.quotaSeq) + quotaLeaseMs);
+            const sentAt = heartbeatSentAt.get(msg.quotaSeq);
+            const proofs = plane.prepare(msg, sentAt + quotaLeaseMs);
+            if (!proofs) {
+              console.warn("[relay] prepare REJECTED", JSON.stringify({
+                quotaSeq: msg.quotaSeq, lastSeq: sequence, hasSentAt: sentAt !== undefined,
+                until: sentAt + quotaLeaseMs, now: Math.round(performance.now()),
+                hardBps: msg.hardBps, accountMaxBps, expiresIn: msg.expires - Date.now(),
+                rooms: rooms.size, ready: ready()
+              }));
+            }
             send(ws, { type: "prepared", routeId: msg.routeId, ok: Boolean(proofs), proofs });
             break;
           }
